@@ -1,12 +1,12 @@
 :root {
-  --bg-deep: #04131d;
-  --bg-panel: rgba(6, 28, 41, 0.86);
-  --border-brass: rgba(232, 185, 89, 0.45);
-  --brass: #e8b959;
-  --cyan: #4ef0e0;
-  --text: #eaf6f9;
-  --muted: #8ab4c4;
-  --danger: #ff5b6e;
+  --bg-deep: #1b3f63;
+  --bg-panel: rgba(15, 36, 58, 0.84);
+  --border-brass: rgba(244, 196, 104, 0.55);
+  --brass: #f4c468;
+  --cyan: #5cf2e2;
+  --text: #f6f9fc;
+  --muted: #b6d2e4;
+  --danger: #ff6b7a;
   --font-display: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -181,8 +181,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at center, rgba(4, 19, 29, 0.45), rgba(2, 10, 16, 0.85));
-  backdrop-filter: blur(4px);
+  background: radial-gradient(circle at center, rgba(24, 58, 92, 0.28), rgba(10, 26, 44, 0.68));
+  backdrop-filter: blur(3px);
   z-index: 20;
   padding: 20px;
 }
