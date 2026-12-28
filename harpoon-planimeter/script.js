@@ -1,18 +1,18 @@
 (() => {
+  "use strict";
+
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
 
-  const W = canvas.width;
-  const H = canvas.height;
-
   // UI refs
-  const scoreEl = document.getElementById("score-val");
-  const bestEl = document.getElementById("best-val");
-  const waveEl = document.getElementById("wave-val");
-  const areaEl = document.getElementById("area-val");
-  const timeEl = document.getElementById("time-val");
-  const hullEl = document.getElementById("hull-val");
-  const hintEl = document.getElementById("hint-text");
+  const hud = document.getElementById("hud");
+  const hudScore = document.getElementById("hud-score");
+  const hudWave = document.getElementById("hud-wave");
+  const hudQuota = document.getElementById("hud-quota");
+  const hudArea = document.getElementById("hud-area");
+  const hudCombo = document.getElementById("hud-combo");
+  const hudHull = document.getElementById("hud-hull");
+  const hudRopeBar = document.getElementById("hud-rope-bar");
   const muteBtn = document.getElementById("mute-btn");
 
   const startOverlay = document.getElementById("start-overlay");
@@ -21,9 +21,13 @@
   const restartBtn = document.getElementById("restart-btn");
 
   const finalScoreEl = document.getElementById("final-score");
-  const finalAreaEl = document.getElementById("final-area");
-  const finalLoopsEl = document.getElementById("final-loops");
-  const finalBestEl = document.getElementById("final-best");
+  const bestScoreEl = document.getElementById("best-score");
+  const finalDepthEl = document.getElementById("final-depth");
+  const finalMaxAreaEl = document.getElementById("final-max-area");
+
+  const waveToast = document.getElementById("wave-toast");
+  const waveToastTitle = document.getElementById("wave-toast-title");
+  const waveToastSub = document.getElementById("wave-toast-sub");
 
   // Audio synthesizer (Web Audio API)
   let audioCtx = null;
@@ -39,878 +43,1085 @@
     }
   }
 
-  function playTone(freq, duration, type = "sine", vol = 0.08, slide = 0) {
+  function playTone(freq, endFreq, duration, type = "sine", vol = 0.08) {
     if (muted || !audioCtx) return;
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
-    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), now + duration);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+    }
     gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start(now);
-    osc.stop(now + duration);
+    osc.stop(now + duration + 0.02);
   }
 
-  function sfxHarpoon() {
-    playTone(190, 0.14, "triangle", 0.14, -95);
-    playTone(540, 0.08, "square", 0.04, 120);
+  function sfxPin() {
+    playTone(520, 260, 0.09, "triangle", 0.09);
+    playTone(980, 720, 0.05, "sine", 0.05);
   }
 
-  function sfxCapture(count) {
-    const base = 360 + Math.min(count, 6) * 45;
-    playTone(base, 0.18, "triangle", 0.1, 140);
-    setTimeout(() => playTone(base * 1.25, 0.22, "sine", 0.09, 80), 60);
-    if (count >= 2) {
-      setTimeout(() => playTone(base * 1.5, 0.28, "triangle", 0.08, 40), 120);
+  function sfxClose(capturedCount) {
+    const base = 320;
+    const steps = Math.min(6, Math.max(2, capturedCount + 1));
+    for (let i = 0; i < steps; i++) {
+      setTimeout(() => {
+        playTone(base * Math.pow(1.18, i), base * Math.pow(1.18, i) * 1.05, 0.14, "triangle", 0.07);
+      }, i * 45);
     }
   }
 
-  function sfxDamage() {
-    playTone(140, 0.28, "sawtooth", 0.12, -90);
-  }
-
   function sfxSnap() {
-    playTone(280, 0.1, "sine", 0.05, -140);
+    playTone(220, 70, 0.22, "sawtooth", 0.09);
   }
 
-  muteBtn.addEventListener("click", () => {
-    muted = !muted;
-    muteBtn.classList.toggle("muted", muted);
-    muteBtn.textContent = muted ? "✕" : "♪";
-  });
+  function sfxHit() {
+    playTone(150, 45, 0.3, "sawtooth", 0.12);
+    playTone(90, 40, 0.25, "square", 0.06);
+  }
 
-  // Game state
-  const BEST_KEY = "harpoon_planimeter_best_v1";
-  let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
-  bestEl.textContent = bestScore.toLocaleString();
+  function sfxWave() {
+    playTone(440, 660, 0.16, "triangle", 0.08);
+    setTimeout(() => playTone(660, 880, 0.22, "triangle", 0.08), 110);
+  }
 
-  let state = "start"; // start | playing | gameover
-  let score = 0;
-  let totalArea = 0;
-  let loopsClosed = 0;
-  let wave = 1;
-  let timeLeft = 60;
-  let hull = 3;
-  let invuln = 0;
-  let shake = 0;
-  let clock = 0;
+  // Sizing
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
 
-  const keys = new Set();
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
 
-  const ship = {
-    x: W / 2,
-    y: H / 2,
-    vx: 0,
-    vy: 0,
-    angle: -Math.PI / 2,
-    radius: 13,
-  };
+  // Math helpers
+  function dist(ax, ay, bx, by) {
+    return Math.hypot(bx - ax, by - ay);
+  }
 
-  // Planimeter tether state
-  let anchored = false;
-  let anchor = null; // { x, y }
-  let trail = []; // [{ x, y }, ...]
-
-  // Entities
-  let items = []; // pearl | relic | buoy | mine
-  let patrols = []; // razor fins that snap your line
-  let particles = [];
-  let popups = [];
-  let capturedPolys = []; // flash animations
-
-  // Geometry helpers
-  function shoelaceArea(pts) {
-    if (pts.length < 3) return 0;
+  function polygonAreaPx(points) {
+    if (points.length < 3) return 0;
     let sum = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
       sum += a.x * b.y - b.x * a.y;
     }
     return Math.abs(sum) * 0.5;
   }
 
-  function pointInPolygon(px, py, pts) {
+  function pxAreaToMeters(pxArea) {
+    // 1000 px^2 == 1.0 m^2 for readable nautical units
+    return pxArea / 1000;
+  }
+
+  function pointInPolygon(px, py, polygon) {
+    if (polygon.length < 3) return false;
     let inside = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const xi = pts[i].x, yi = pts[i].y;
-      const xj = pts[j].x, yj = pts[j].y;
-      const intersect = ((yi > py) !== (yj > py)) &&
-        (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi);
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const xi = polygon[i].x, yi = polygon[i].y;
+      const xj = polygon[j].x, yj = polygon[j].y;
+      const intersect =
+        yi > py !== yj > py &&
+        px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
       if (intersect) inside = !inside;
     }
     return inside;
   }
 
-  function segIntersect(a, b, c, d) {
-    const ccw = (p1, p2, p3) =>
-      (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
-    return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+  function distToSegment(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const apx = px - ax;
+    const apy = py - ay;
+    const abLenSq = abx * abx + aby * aby;
+    if (abLenSq === 0) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, (apx * abx + apy * aby) / abLenSq));
+    return Math.hypot(px - (ax + t * abx), py - (ay + t * aby));
   }
 
-  function distToSeg(px, py, x1, y1, x2, y2) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len2 = dx * dx + dy * dy;
-    let t = len2 === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / len2;
-    t = Math.max(0, Math.min(1, t));
-    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-  }
+  // Game constants
+  const MAX_ROPE_LENGTH = 1150;
+  const BEST_KEY = "harpoon_planimeter_best";
+  const PLAY_TOP = 64;
 
-  function centroid(pts) {
-    let sx = 0, sy = 0;
-    for (const p of pts) {
-      sx += p.x;
-      sy += p.y;
-    }
-    return { x: sx / pts.length, y: sy / pts.length };
-  }
+  // State
+  let mode = "menu"; // "menu" | "playing" | "gameover"
+  let score = 0;
+  let bestScore = parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0;
+  let wave = 1;
+  let quota = 6;
+  let capturedInWave = 0;
+  let combo = 1;
+  let comboTimer = 0;
+  let maxAreaM2 = 0;
+  let hull = 3;
+  let invulnTimer = 0;
+  let shakeTime = 0;
+  let shakeMag = 0;
+  let time = 0;
+  let toastTimer = 0;
 
-  // Spawning
-  function randPos(margin = 65) {
-    return {
-      x: margin + Math.random() * (W - margin * 2),
-      y: margin + Math.random() * (H - margin * 2),
-    };
-  }
+  const keys = new Set();
+  const mouse = { x: width * 0.5, y: height * 0.5, inside: false };
 
-  function spawnItem(type) {
-    let pos = randPos(60);
-    for (let tries = 0; tries < 15; tries++) {
-      if (Math.hypot(pos.x - ship.x, pos.y - ship.y) > 90) break;
-      pos = randPos(60);
-    }
-    const radius = type === "relic" ? 13 : type === "mine" ? 14 : type === "buoy" ? 12 : 9;
-    items.push({
-      type,
-      x: pos.x,
-      y: pos.y,
-      radius,
-      phase: Math.random() * Math.PI * 2,
-      vx: (Math.random() - 0.5) * (type === "mine" ? 22 : 12),
-      vy: (Math.random() - 0.5) * (type === "mine" ? 22 : 12),
+  const player = {
+    x: width * 0.5,
+    y: height * 0.5,
+    vx: 0,
+    vy: 0,
+    angle: -Math.PI / 2,
+    radius: 16,
+  };
+
+  let pins = []; // [{x, y}]
+  let entities = [];
+  let particles = [];
+  let floats = [];
+  let captureWaves = []; // expanding completed polygons
+  let ambientMotes = [];
+
+  for (let i = 0; i < 48; i++) {
+    ambientMotes.push({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: 1 + Math.random() * 2.2,
+      vy: -8 - Math.random() * 14,
+      vx: (Math.random() - 0.5) * 6,
+      alpha: 0.12 + Math.random() * 0.25,
     });
   }
 
-  function spawnPatrol() {
-    const pos = randPos(80);
-    const angle = Math.random() * Math.PI * 2;
-    const speed = 78 + wave * 12;
-    patrols.push({
-      x: pos.x,
-      y: pos.y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      radius: 12,
-    });
+  function addShake(mag, duration = 0.22) {
+    shakeMag = Math.max(shakeMag, mag);
+    shakeTime = Math.max(shakeTime, duration);
   }
 
-  function populateWave() {
-    const pearls = Math.max(0, 7 - items.filter(i => i.type === "pearl").length);
-    const relics = Math.max(0, 3 - items.filter(i => i.type === "relic").length);
-    const buoys = Math.max(0, 1 - items.filter(i => i.type === "buoy").length);
-    const minesTarget = Math.min(8, 2 + wave);
-    const mines = Math.max(0, minesTarget - items.filter(i => i.type === "mine").length);
-
-    for (let i = 0; i < pearls; i++) spawnItem("pearl");
-    for (let i = 0; i < relics; i++) spawnItem("relic");
-    for (let i = 0; i < buoys; i++) spawnItem("buoy");
-    for (let i = 0; i < mines; i++) spawnItem("mine");
-
-    const patrolsTarget = Math.min(4, Math.floor((wave + 1) / 2));
-    while (patrols.length < patrolsTarget) spawnPatrol();
+  function showToast(title, sub) {
+    waveToastTitle.textContent = title;
+    waveToastSub.textContent = sub;
+    waveToast.classList.remove("hidden");
+    toastTimer = 2.6;
   }
 
-  function addParticles(x, y, color, count = 12, speed = 130) {
+  function spawnParticles(x, y, color, count = 12, speed = 130) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const s = 25 + Math.random() * speed;
+      const s = speed * (0.35 + Math.random() * 0.75);
       particles.push({
-        x, y,
+        x,
+        y,
         vx: Math.cos(a) * s,
         vy: Math.sin(a) * s,
-        life: 0.4 + Math.random() * 0.45,
-        maxLife: 0.85,
-        size: 2 + Math.random() * 3.5,
+        r: 2 + Math.random() * 3.5,
+        life: 0.35 + Math.random() * 0.45,
+        maxLife: 0.8,
         color,
       });
     }
   }
 
-  function addPopup(x, y, text, color = "#f2c96b", size = 18) {
-    popups.push({ x, y, text, color, size, life: 1.15, maxLife: 1.15 });
+  function spawnFloat(x, y, text, color = "#4ef0e0", size = 16) {
+    floats.push({ x, y, text, color, size, life: 1.1, maxLife: 1.1 });
   }
 
-  function updateHUD() {
-    scoreEl.textContent = score.toLocaleString();
-    bestEl.textContent = bestScore.toLocaleString();
-    waveEl.textContent = String(wave);
-    areaEl.textContent = Math.round(totalArea).toLocaleString();
-    timeEl.textContent = String(Math.max(0, Math.ceil(timeLeft)));
-    hullEl.textContent = "♥".repeat(Math.max(0, hull)) + "♡".repeat(Math.max(0, 3 - hull));
+  function safeSpawnPoint(minPlayerDist = 110) {
+    const pad = 64;
+    for (let tries = 0; tries < 25; tries++) {
+      const x = pad + Math.random() * Math.max(100, width - pad * 2);
+      const y = PLAY_TOP + pad + Math.random() * Math.max(100, height - PLAY_TOP - pad * 2);
+      if (dist(x, y, player.x, player.y) >= minPlayerDist) return { x, y };
+    }
+    return { x: width * 0.2, y: height * 0.3 };
+  }
+
+  function spawnEntity(kind) {
+    const pos = safeSpawnPoint(kind === "mine" || kind === "razor" ? 170 : 90);
+    if (kind === "pearl") {
+      entities.push({
+        kind,
+        x: pos.x,
+        y: pos.y,
+        vx: (Math.random() - 0.5) * 18,
+        vy: (Math.random() - 0.5) * 18,
+        radius: 11,
+        points: 120,
+        phase: Math.random() * Math.PI * 2,
+      });
+    } else if (kind === "jelly") {
+      const spd = 28 + Math.random() * 24 + wave * 3;
+      const a = Math.random() * Math.PI * 2;
+      entities.push({
+        kind,
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        radius: 15,
+        points: 80,
+        phase: Math.random() * Math.PI * 2,
+      });
+    } else if (kind === "mine") {
+      const spd = 34 + wave * 5 + Math.random() * 18;
+      const a = Math.random() * Math.PI * 2;
+      entities.push({
+        kind,
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        radius: 16,
+        points: 150,
+        phase: Math.random() * Math.PI * 2,
+      });
+    } else if (kind === "razor") {
+      const spd = 72 + wave * 8;
+      const a = Math.random() * Math.PI * 2;
+      entities.push({
+        kind,
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        radius: 13,
+        points: 220,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  function populateWave() {
+    const specCount = entities.filter((e) => e.kind === "jelly" || e.kind === "pearl").length;
+    const neededSpecs = Math.max(0, 7 + Math.min(5, wave) - specCount);
+    for (let i = 0; i < neededSpecs; i++) {
+      spawnEntity(Math.random() < 0.34 ? "pearl" : "jelly");
+    }
+
+    const mineCount = entities.filter((e) => e.kind === "mine").length;
+    const targetMines = 2 + Math.min(5, wave);
+    for (let i = mineCount; i < targetMines; i++) {
+      spawnEntity("mine");
+    }
+
+    if (wave >= 2) {
+      const razorCount = entities.filter((e) => e.kind === "razor").length;
+      const targetRazors = Math.min(3, Math.floor(wave / 2));
+      for (let i = razorCount; i < targetRazors; i++) {
+        spawnEntity("razor");
+      }
+    }
   }
 
   function startGame() {
     ensureAudio();
-    state = "playing";
+    mode = "playing";
     score = 0;
-    totalArea = 0;
-    loopsClosed = 0;
     wave = 1;
-    timeLeft = 60;
+    quota = 6;
+    capturedInWave = 0;
+    combo = 1;
+    comboTimer = 0;
+    maxAreaM2 = 0;
     hull = 3;
-    invuln = 0;
-    shake = 0;
-    ship.x = W / 2;
-    ship.y = H / 2;
-    ship.vx = 0;
-    ship.vy = 0;
-    ship.angle = -Math.PI / 2;
-    anchored = false;
-    anchor = null;
-    trail = [];
-    items = [];
-    patrols = [];
+    invulnTimer = 0;
+    pins = [];
+    entities = [];
     particles = [];
-    popups = [];
-    capturedPolys = [];
+    floats = [];
+    captureWaves = [];
+
+    player.x = width * 0.5;
+    player.y = height * 0.56;
+    player.vx = 0;
+    player.vy = 0;
+    player.angle = -Math.PI / 2;
+
     populateWave();
     updateHUD();
-    startOverlay.classList.remove("visible");
-    gameoverOverlay.classList.remove("visible");
-    hintEl.textContent = "Press SPACE or click to plant your harpoon anchor.";
-    sfxHarpoon();
+    startOverlay.classList.add("hidden");
+    gameoverOverlay.classList.add("hidden");
+    hud.classList.remove("hidden");
+    showToast("DEPTH 100m", "SURVEY QUOTA: 6 SPECIMENS");
+    sfxWave();
   }
 
   function endGame() {
-    state = "gameover";
+    mode = "gameover";
     if (score > bestScore) {
       bestScore = score;
       localStorage.setItem(BEST_KEY, String(bestScore));
     }
-    updateHUD();
     finalScoreEl.textContent = score.toLocaleString();
-    finalAreaEl.textContent = `${Math.round(totalArea).toLocaleString()} u²`;
-    finalLoopsEl.textContent = String(loopsClosed);
-    finalBestEl.textContent = bestScore.toLocaleString();
-    gameoverOverlay.classList.add("visible");
+    bestScoreEl.textContent = bestScore.toLocaleString();
+    finalDepthEl.textContent = `${wave * 100}m`;
+    finalMaxAreaEl.textContent = `${maxAreaM2.toFixed(1)} m²`;
+    gameoverOverlay.classList.remove("hidden");
+    hud.classList.add("hidden");
   }
 
-  function toggleHarpoon() {
-    if (state !== "playing") return;
+  function currentRopeLength() {
+    if (pins.length === 0) return 0;
+    let total = 0;
+    for (let i = 0; i < pins.length - 1; i++) {
+      total += dist(pins[i].x, pins[i].y, pins[i + 1].x, pins[i + 1].y);
+    }
+    total += dist(pins[pins.length - 1].x, pins[pins.length - 1].y, player.x, player.y);
+    return total;
+  }
+
+  function dropPin() {
+    if (mode !== "playing") return;
     ensureAudio();
-    if (!anchored) {
-      anchored = true;
-      anchor = { x: ship.x, y: ship.y };
-      trail = [{ x: ship.x, y: ship.y }];
-      addParticles(ship.x, ship.y, "#f2c96b", 10, 90);
-      sfxHarpoon();
-      hintEl.textContent = "Steer a loop around treasures, then press SPACE or cross your line to measure & capture!";
-    } else {
-      closeLoop(trail.slice());
-    }
-  }
 
-  function cancelLine() {
-    if (!anchored) return;
-    anchored = false;
-    anchor = null;
-    trail = [];
-    sfxSnap();
-    hintEl.textContent = "Line released. Press SPACE or click to plant a new harpoon anchor.";
-  }
-
-  function closeLoop(poly) {
-    anchored = false;
-    anchor = null;
-    trail = [];
-
-    if (poly.length < 3) {
-      sfxSnap();
+    // If clicking/pressing near the first pin and we have >= 3 pins, close loop!
+    if (pins.length >= 3 && dist(player.x, player.y, pins[0].x, pins[0].y) < 42) {
+      closeLoop();
       return;
     }
 
-    const rawArea = shoelaceArea(poly);
-    if (rawArea < 650) {
-      addPopup(ship.x, ship.y - 18, "Too small!", "#cbb88f", 14);
-      sfxSnap();
+    // Prevent dropping duplicate pin on top of previous pin
+    if (pins.length > 0) {
+      const last = pins[pins.length - 1];
+      if (dist(player.x, player.y, last.x, last.y) < 22) return;
+    }
+
+    if (currentRopeLength() >= MAX_ROPE_LENGTH - 25) {
+      if (pins.length >= 3) {
+        closeLoop();
+      } else {
+        spawnFloat(player.x, player.y - 26, "MAX TETHER", "#ff9944", 13);
+      }
       return;
     }
 
-    const areaUnits = Math.round(rawArea / 100);
-    const center = centroid(poly);
-    let capturedCount = 0;
-    let loopScore = Math.round(areaUnits * 1.6);
-    let hitMine = false;
+    pins.push({ x: player.x, y: player.y });
+    spawnParticles(player.x, player.y, "#e8b959", 8, 80);
+    sfxPin();
+  }
+
+  function cancelTether() {
+    if (pins.length === 0) return;
+    for (const p of pins) {
+      spawnParticles(p.x, p.y, "#8ab4c4", 5, 65);
+    }
+    pins = [];
+    spawnFloat(player.x, player.y - 24, "TETHER CUT", "#8ab4c4", 13);
+    playTone(300, 180, 0.08, "sine", 0.06);
+  }
+
+  function closeLoop() {
+    if (mode !== "playing" || pins.length < 3) return;
+    const poly = pins.slice();
+    const areaPx = polygonAreaPx(poly);
+    const areaM2 = pxAreaToMeters(areaPx);
+
+    if (areaM2 < 2.0) {
+      spawnFloat(player.x, player.y - 24, "AREA TOO SMALL", "#ff9944", 13);
+      pins = [];
+      return;
+    }
+
+    if (areaM2 > maxAreaM2) maxAreaM2 = areaM2;
+
+    // Centroid for floating readout
+    let cx = 0, cy = 0;
+    for (const p of poly) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= poly.length;
+    cy /= poly.length;
+
+    let capturedSpecs = 0;
+    let clearedHazards = 0;
+    let rawPoints = 0;
     const remaining = [];
 
-    for (const item of items) {
-      if (pointInPolygon(item.x, item.y, poly)) {
-        if (item.type === "pearl") {
-          capturedCount++;
-          loopScore += 150;
-          addParticles(item.x, item.y, "#7ef2e2", 14, 150);
-        } else if (item.type === "relic") {
-          capturedCount++;
-          loopScore += 350;
-          addParticles(item.x, item.y, "#f2c96b", 18, 170);
-        } else if (item.type === "buoy") {
-          capturedCount++;
-          timeLeft = Math.min(99, timeLeft + 8);
-          addPopup(item.x, item.y - 10, "+8s", "#7dff9b", 18);
-          addParticles(item.x, item.y, "#7dff9b", 16, 140);
-        } else if (item.type === "mine") {
-          hitMine = true;
-          addParticles(item.x, item.y, "#ff6b57", 24, 210);
-          damageHull("Mine enclosed!");
+    for (const e of entities) {
+      if (pointInPolygon(e.x, e.y, poly)) {
+        rawPoints += e.points;
+        if (e.kind === "jelly" || e.kind === "pearl") {
+          capturedSpecs++;
+          spawnParticles(e.x, e.y, e.kind === "pearl" ? "#f3cd74" : "#4ef0e0", 14, 150);
+        } else {
+          clearedHazards++;
+          spawnParticles(e.x, e.y, "#ff5b6e", 18, 170);
         }
       } else {
-        remaining.push(item);
+        remaining.push(e);
       }
     }
+    entities = remaining;
 
-    items = remaining;
+    const totalCaptured = capturedSpecs + clearedHazards;
+    const areaBonus = Math.round(areaM2 * 4);
+    let earned = 0;
 
-    if (capturedCount >= 2) {
-      const mult = 1 + (capturedCount - 1) * 0.45;
-      loopScore = Math.round(loopScore * mult);
+    if (totalCaptured > 0) {
+      combo = Math.min(8, combo + (totalCaptured >= 2 ? 1 : 0));
+      comboTimer = 6.0;
+      const multiBonus = totalCaptured >= 2 ? 1 + (totalCaptured - 1) * 0.35 : 1;
+      earned = Math.round((rawPoints + areaBonus) * multiBonus * combo);
+      score += earned;
+      capturedInWave += capturedSpecs;
+
+      spawnFloat(cx, cy - 10, `+${earned.toLocaleString()}`, "#f3cd74", 22);
+      spawnFloat(
+        cx,
+        cy + 14,
+        `${areaM2.toFixed(1)} m² · ${totalCaptured} CAPTURED`,
+        "#4ef0e0",
+        13
+      );
+      addShake(Math.min(10, 3 + totalCaptured * 1.4), 0.22);
+    } else {
+      combo = 1;
+      earned = Math.round(areaM2 * 1.2);
+      score += earned;
+      spawnFloat(cx, cy, `${areaM2.toFixed(1)} m² · EMPTY`, "#8ab4c4", 14);
     }
 
-    score += loopScore;
-    totalArea += areaUnits;
-    loopsClosed++;
-
-    const newWave = 1 + Math.floor(score / 2200);
-    if (newWave > wave) {
-      wave = newWave;
-      timeLeft = Math.min(99, timeLeft + 6);
-      addPopup(W / 2, H / 2 - 40, `WAVE ${wave}! +6s`, "#7ef2e2", 28);
-    }
-
-    capturedPolys.push({
-      pts: poly,
-      life: 0.75,
-      maxLife: 0.75,
-      hitMine,
+    captureWaves.push({
+      poly,
+      life: 0.65,
+      maxLife: 0.65,
+      hit: totalCaptured > 0,
     });
 
-    const bonusTag = capturedCount >= 2 ? ` ×${capturedCount}` : "";
-    addPopup(center.x, center.y, `A=${areaUnits} u²  +${loopScore}${bonusTag}`, hitMine ? "#ff8c7a" : "#f2c96b", 20);
+    pins = [];
+    sfxClose(totalCaptured);
 
-    shake = Math.min(12, 3 + capturedCount * 2.2);
-    sfxCapture(capturedCount);
+    // Check wave progression
+    if (capturedInWave >= quota) {
+      wave++;
+      capturedInWave = 0;
+      quota = 6 + Math.min(10, wave * 2);
+      showToast(`DEPTH ${wave * 100}m`, `QUOTA: ${quota} SPECIMENS`);
+      sfxWave();
+    }
+
     populateWave();
     updateHUD();
-    hintEl.textContent = "Nice survey! Plant another harpoon to keep charting.";
   }
 
-  function damageHull(reason) {
-    if (invuln > 0) return;
+  function snapTether(hx, hy) {
+    if (pins.length === 0) return;
+    for (const p of pins) {
+      spawnParticles(p.x, p.y, "#ff5b6e", 6, 90);
+    }
+    spawnParticles(hx, hy, "#ff9944", 16, 150);
+    spawnFloat(hx, hy - 18, "TETHER SNAPPED!", "#ff5b6e", 16);
+    pins = [];
+    combo = 1;
+    comboTimer = 0;
+    addShake(7, 0.25);
+    sfxSnap();
+  }
+
+  function damageHull(hx, hy) {
+    if (invulnTimer > 0) return;
     hull--;
-    invuln = 1.3;
-    shake = 10;
-    sfxDamage();
-    addPopup(ship.x, ship.y - 24, reason, "#ff7b6b", 16);
+    invulnTimer = 1.6;
+    combo = 1;
+    comboTimer = 0;
+    pins = [];
+    spawnParticles(player.x, player.y, "#ff5b6e", 22, 190);
+    spawnFloat(player.x, player.y - 28, "HULL HIT!", "#ff5b6e", 18);
+    addShake(11, 0.35);
+    sfxHit();
     updateHUD();
     if (hull <= 0) {
       endGame();
     }
   }
 
+  function updateHUD() {
+    hudScore.textContent = score.toLocaleString();
+    hudWave.textContent = `${wave * 100}m`;
+    hudQuota.textContent = `${capturedInWave} / ${quota}`;
+    hudCombo.textContent = `x${combo}`;
+
+    const livePoly = pins.length >= 2 ? [...pins, { x: player.x, y: player.y }] : [];
+    const liveArea = livePoly.length >= 3 ? pxAreaToMeters(polygonAreaPx(livePoly)) : 0;
+    hudArea.textContent = `${liveArea.toFixed(1)} m²`;
+
+    const ropeLen = currentRopeLength();
+    const pct = Math.max(0, Math.min(1, 1 - ropeLen / MAX_ROPE_LENGTH));
+    hudRopeBar.style.width = `${Math.round(pct * 100)}%`;
+    hudRopeBar.classList.toggle("low", pct < 0.25);
+
+    const pips = hudHull.querySelectorAll(".pip");
+    pips.forEach((pip, i) => {
+      pip.classList.toggle("lost", i >= hull);
+    });
+  }
+
   // Input listeners
   window.addEventListener("keydown", (e) => {
     const code = e.code;
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+    if (
+      code === "ArrowUp" ||
+      code === "ArrowDown" ||
+      code === "ArrowLeft" ||
+      code === "ArrowRight" ||
+      code === "Space"
+    ) {
       e.preventDefault();
     }
     keys.add(code);
-    if (code === "Space" && !e.repeat) {
-      if (state === "start" || state === "gameover") {
-        startGame();
-      } else {
-        toggleHarpoon();
-      }
-    } else if (code === "KeyR" && state === "playing") {
-      cancelLine();
+
+    if (code === "KeyM") {
+      muted = !muted;
+      muteBtn.textContent = muted ? "🔇" : "🔊";
     }
+    if (mode !== "playing") return;
+
+    if (code === "Space") dropPin();
+    if (code === "KeyE" || code === "Enter") closeLoop();
+    if (code === "KeyQ" || code === "KeyR") cancelTether();
   });
 
   window.addEventListener("keyup", (e) => {
     keys.delete(e.code);
   });
 
-  canvas.addEventListener("mousedown", () => {
-    if (state === "playing") {
-      toggleHarpoon();
-    }
+  canvas.addEventListener("mousemove", (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+    mouse.inside = true;
   });
+
+  canvas.addEventListener("mousedown", (e) => {
+    if (mode !== "playing") return;
+    if (e.button === 0) dropPin();
+    if (e.button === 2) closeLoop();
+  });
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   startBtn.addEventListener("click", startGame);
   restartBtn.addEventListener("click", startGame);
+  muteBtn.addEventListener("click", () => {
+    muted = !muted;
+    muteBtn.textContent = muted ? "🔇" : "🔊";
+  });
 
   // Update loop
   function update(dt) {
-    clock += dt;
+    time += dt;
 
-    if (state !== "playing") return;
-
-    timeLeft -= dt;
-    if (timeLeft <= 0) {
-      timeLeft = 0;
-      endGame();
-      return;
+    if (toastTimer > 0) {
+      toastTimer -= dt;
+      if (toastTimer <= 0) waveToast.classList.add("hidden");
     }
 
-    if (invuln > 0) invuln = Math.max(0, invuln - dt);
-    if (shake > 0) shake = Math.max(0, shake - dt * 28);
+    if (shakeTime > 0) {
+      shakeTime = Math.max(0, shakeTime - dt);
+      if (shakeTime === 0) shakeMag = 0;
+    }
 
-    // Steering
-    let ix = 0, iy = 0;
-    if (keys.has("KeyW") || keys.has("ArrowUp")) iy -= 1;
-    if (keys.has("KeyS") || keys.has("ArrowDown")) iy += 1;
-    if (keys.has("KeyA") || keys.has("ArrowLeft")) ix -= 1;
-    if (keys.has("KeyD") || keys.has("ArrowRight")) ix += 1;
+    // Ambient motes
+    for (const m of ambientMotes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y < -10) {
+        m.y = height + 10;
+        m.x = Math.random() * width;
+      }
+      if (m.x < -10) m.x = width + 10;
+      if (m.x > width + 10) m.x = -10;
+    }
 
-    if (ix !== 0 || iy !== 0) {
-      const len = Math.hypot(ix, iy);
-      ix /= len;
-      iy /= len;
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.94;
+      p.vy *= 0.94;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // Floating texts
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i];
+      f.life -= dt;
+      f.y -= 28 * dt;
+      if (f.life <= 0) floats.splice(i, 1);
+    }
+
+    // Capture wave animations
+    for (let i = captureWaves.length - 1; i >= 0; i--) {
+      captureWaves[i].life -= dt;
+      if (captureWaves[i].life <= 0) captureWaves.splice(i, 1);
+    }
+
+    if (mode !== "playing") return;
+
+    if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dt);
+    if (comboTimer > 0) {
+      comboTimer -= dt;
+      if (comboTimer <= 0) combo = 1;
+    }
+
+    // Player movement
+    let ax = 0;
+    let ay = 0;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) ay -= 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) ay += 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) ax -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) ax += 1;
+
+    if (ax !== 0 || ay !== 0) {
+      const len = Math.hypot(ax, ay);
+      ax /= len;
+      ay /= len;
       const accel = 980;
-      ship.vx += ix * accel * dt;
-      ship.vy += iy * accel * dt;
-      ship.angle = Math.atan2(ship.vy, ship.vx);
+      player.vx += ax * accel * dt;
+      player.vy += ay * accel * dt;
+      player.angle = Math.atan2(player.vy, player.vx);
     }
 
-    const drag = Math.pow(0.06, dt);
-    ship.vx *= drag;
-    ship.vy *= drag;
+    const damping = Math.pow(0.06, dt);
+    player.vx *= damping;
+    player.vy *= damping;
 
-    const maxSpeed = 300;
-    const spd = Math.hypot(ship.vx, ship.vy);
-    if (spd > maxSpeed) {
-      ship.vx = (ship.vx / spd) * maxSpeed;
-      ship.vy = (ship.vy / spd) * maxSpeed;
+    const maxSpeed = 320;
+    const speed = Math.hypot(player.vx, player.vy);
+    if (speed > maxSpeed) {
+      player.vx = (player.vx / speed) * maxSpeed;
+      player.vy = (player.vy / speed) * maxSpeed;
     }
 
-    ship.x += ship.vx * dt;
-    ship.y += ship.vy * dt;
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
 
-    // Keep inside bounds
-    const pad = 22;
-    if (ship.x < pad) { ship.x = pad; ship.vx *= -0.3; }
-    if (ship.x > W - pad) { ship.x = W - pad; ship.vx *= -0.3; }
-    if (ship.y < pad) { ship.y = pad; ship.vy *= -0.3; }
-    if (ship.y > H - pad) { ship.y = H - pad; ship.vy *= -0.3; }
+    // Soft screen bounds
+    const pad = 26;
+    if (player.x < pad) {
+      player.x = pad;
+      player.vx = Math.abs(player.vx) * 0.3;
+    }
+    if (player.x > width - pad) {
+      player.x = width - pad;
+      player.vx = -Math.abs(player.vx) * 0.3;
+    }
+    if (player.y < PLAY_TOP + pad) {
+      player.y = PLAY_TOP + pad;
+      player.vy = Math.abs(player.vy) * 0.3;
+    }
+    if (player.y > height - pad) {
+      player.y = height - pad;
+      player.vy = -Math.abs(player.vy) * 0.3;
+    }
 
-    // Record planimeter tether trail
-    if (anchored) {
-      const last = trail[trail.length - 1];
-      if (!last || Math.hypot(ship.x - last.x, ship.y - last.y) >= 14) {
-        const nextPt = { x: ship.x, y: ship.y };
+    // Clamp tether length gently
+    if (pins.length > 0 && currentRopeLength() > MAX_ROPE_LENGTH) {
+      const last = pins[pins.length - 1];
+      const d = dist(last.x, last.y, player.x, player.y);
+      if (d > 1) {
+        const overflow = currentRopeLength() - MAX_ROPE_LENGTH;
+        const nx = (player.x - last.x) / d;
+        const ny = (player.y - last.y) / d;
+        player.x -= nx * overflow;
+        player.y -= ny * overflow;
+        player.vx *= 0.85;
+        player.vy *= 0.85;
+      }
+    }
 
-        // Check self-intersection to auto-close loop
-        let autoClosed = false;
-        if (trail.length >= 6) {
-          const segStart = trail[trail.length - 1];
-          for (let i = 0; i < trail.length - 3; i++) {
-            if (segIntersect(segStart, nextPt, trail[i], trail[i + 1])) {
-              const loopPoly = trail.slice(i);
-              closeLoop(loopPoly);
-              autoClosed = true;
+    // Update entities & check collisions
+    for (const e of entities) {
+      e.phase += dt * 3;
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+
+      if (e.x < e.radius + 14) {
+        e.x = e.radius + 14;
+        e.vx = Math.abs(e.vx);
+      } else if (e.x > width - e.radius - 14) {
+        e.x = width - e.radius - 14;
+        e.vx = -Math.abs(e.vx);
+      }
+      if (e.y < PLAY_TOP + e.radius + 14) {
+        e.y = PLAY_TOP + e.radius + 14;
+        e.vy = Math.abs(e.vy);
+      } else if (e.y > height - e.radius - 14) {
+        e.y = height - e.radius - 14;
+        e.vy = -Math.abs(e.vy);
+      }
+
+      if (e.kind === "mine" || e.kind === "razor") {
+        // Hit player hull?
+        if (dist(e.x, e.y, player.x, player.y) < e.radius + player.radius - 2) {
+          damageHull(e.x, e.y);
+          break;
+        }
+        // Snap active tether segments?
+        if (pins.length > 0) {
+          let snapped = false;
+          for (let i = 0; i < pins.length - 1; i++) {
+            const d = distToSegment(e.x, e.y, pins[i].x, pins[i].y, pins[i + 1].x, pins[i + 1].y);
+            if (d < e.radius - 1) {
+              snapped = true;
               break;
             }
           }
-        }
-
-        if (!autoClosed) {
-          trail.push(nextPt);
-          // Limit max trail length
-          if (trail.length > 220) {
-            trail.shift();
+          if (!snapped) {
+            const last = pins[pins.length - 1];
+            const dLive = distToSegment(e.x, e.y, last.x, last.y, player.x, player.y);
+            if (dLive < e.radius - 2) snapped = true;
+          }
+          if (snapped) {
+            snapTether(e.x, e.y);
           }
         }
       }
     }
-
-    // Update drifting items
-    for (const item of items) {
-      item.phase += dt * 2.4;
-      item.x += item.vx * dt;
-      item.y += item.vy * dt;
-      if (item.x < 35 || item.x > W - 35) item.vx *= -1;
-      if (item.y < 35 || item.y > H - 35) item.vy *= -1;
-
-      // Direct collision with mine
-      if (item.type === "mine" && Math.hypot(item.x - ship.x, item.y - ship.y) < item.radius + ship.radius) {
-        addParticles(item.x, item.y, "#ff6b57", 20, 180);
-        item.x = -999; // remove
-        damageHull("Struck a mine!");
-      }
-    }
-    items = items.filter(i => i.x > -100);
-
-    // Update razor patrols (snap your tether if they cross it)
-    for (const p of patrols) {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.x < 28 || p.x > W - 28) p.vx *= -1;
-      if (p.y < 28 || p.y > H - 28) p.vy *= -1;
-
-      if (anchored && trail.length >= 2) {
-        for (let i = 0; i < trail.length - 1; i++) {
-          if (distToSeg(p.x, p.y, trail[i].x, trail[i].y, trail[i + 1].x, trail[i + 1].y) < p.radius + 3) {
-            addParticles(p.x, p.y, "#e05a47", 14, 130);
-            addPopup(p.x, p.y - 14, "LINE CUT!", "#ff8c7a", 15);
-            cancelLine();
-            break;
-          }
-        }
-      }
-    }
-
-    // Particles & popups
-    for (const pt of particles) {
-      pt.x += pt.vx * dt;
-      pt.y += pt.vy * dt;
-      pt.vx *= Math.pow(0.18, dt);
-      pt.vy *= Math.pow(0.18, dt);
-      pt.life -= dt;
-    }
-    particles = particles.filter(p => p.life > 0);
-
-    for (const pop of popups) {
-      pop.y -= 34 * dt;
-      pop.life -= dt;
-    }
-    popups = popups.filter(p => p.life > 0);
-
-    for (const cp of capturedPolys) {
-      cp.life -= dt;
-    }
-    capturedPolys = capturedPolys.filter(cp => cp.life > 0);
 
     updateHUD();
   }
 
-  // Rendering
+  // Render helpers
   function drawBackground() {
-    const grad = ctx.createRadialGradient(W * 0.5, H * 0.42, 60, W * 0.5, H * 0.5, W * 0.72);
-    grad.addColorStop(0, "#175263");
-    grad.addColorStop(0.65, "#0d3542");
-    grad.addColorStop(1, "#07212b");
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, "#0a3347");
+    grad.addColorStop(0.55, "#051b29");
+    grad.addColorStop(1, "#020c14");
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, width, height);
 
-    // Subtle cartography grid
-    ctx.strokeStyle = "rgba(243, 230, 200, 0.065)";
+    // Subtle sunlit caustics shafts from surface
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const bx = width * (0.15 + i * 0.24) + Math.sin(time * 0.3 + i * 2) * 35;
+      const shaft = ctx.createLinearGradient(bx, 0, bx + 60, height * 0.78);
+      shaft.addColorStop(0, "rgba(78, 240, 224, 0.08)");
+      shaft.addColorStop(1, "rgba(78, 240, 224, 0)");
+      ctx.fillStyle = shaft;
+      ctx.beginPath();
+      ctx.moveTo(bx - 55, 0);
+      ctx.lineTo(bx + 75, 0);
+      ctx.lineTo(bx + 210, height * 0.85);
+      ctx.lineTo(bx - 20, height * 0.85);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle nautical chart grid
+    ctx.strokeStyle = "rgba(78, 240, 224, 0.045)";
     ctx.lineWidth = 1;
     const step = 64;
-    for (let x = step; x < W; x += step) {
-      ctx.beginPath();
+    ctx.beginPath();
+    for (let x = 0; x < width; x += step) {
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, H);
-      ctx.stroke();
+      ctx.lineTo(x, height);
     }
-    for (let y = step; y < H; y += step) {
-      ctx.beginPath();
+    for (let y = 0; y < height; y += step) {
       ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
+      ctx.lineTo(width, y);
     }
-
-    // Center compass rose watermark
-    ctx.save();
-    ctx.translate(W / 2, H / 2);
-    ctx.strokeStyle = "rgba(212, 164, 74, 0.12)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 120, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, 86, 0, Math.PI * 2);
-    ctx.stroke();
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      const len = i % 2 === 0 ? 132 : 95;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
-      ctx.stroke();
-    }
-    ctx.restore();
 
-    // Gentle wave crests
-    ctx.strokeStyle = "rgba(126, 242, 226, 0.06)";
-    ctx.lineWidth = 1.5;
-    for (let row = 0; row < 6; row++) {
-      const yBase = 80 + row * 105;
+    // Ambient motes
+    for (const m of ambientMotes) {
+      ctx.fillStyle = `rgba(170, 245, 240, ${m.alpha})`;
       ctx.beginPath();
-      for (let x = 0; x <= W; x += 28) {
-        const y = yBase + Math.sin(x * 0.015 + clock * 1.1 + row) * 6;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
-  function drawCapturedPolys() {
-    for (const cp of capturedPolys) {
-      const alpha = cp.life / cp.maxLife;
+  function drawCaptureWaves() {
+    for (const cw of captureWaves) {
+      const t = cw.life / cw.maxLife;
       ctx.save();
       ctx.beginPath();
-      cp.pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      cw.poly.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
       ctx.closePath();
-      ctx.fillStyle = cp.hitMine
-        ? `rgba(224, 90, 71, ${0.28 * alpha})`
-        : `rgba(242, 201, 107, ${0.28 * alpha})`;
+      ctx.fillStyle = cw.hit
+        ? `rgba(78, 240, 224, ${0.28 * t})`
+        : `rgba(138, 180, 196, ${0.14 * t})`;
       ctx.fill();
-      ctx.strokeStyle = cp.hitMine
-        ? `rgba(255, 130, 110, ${0.9 * alpha})`
-        : `rgba(242, 201, 107, ${0.95 * alpha})`;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = cw.hit
+        ? `rgba(243, 205, 116, ${0.95 * t})`
+        : `rgba(138, 180, 196, ${0.5 * t})`;
+      ctx.lineWidth = 3 * t + 1;
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  function drawPlanimeterLine() {
-    if (!anchored || trail.length === 0) return;
+  function drawPlanimeterPolygon() {
+    if (pins.length === 0) return;
+    const previewPoly = [...pins, { x: player.x, y: player.y }];
 
-    const previewPts = [...trail, { x: ship.x, y: ship.y }];
-    if (previewPts.length >= 3) {
+    // Shaded preview interior when >= 3 vertices
+    if (previewPoly.length >= 3) {
       ctx.save();
       ctx.beginPath();
-      previewPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      previewPoly.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
       ctx.closePath();
-      ctx.fillStyle = "rgba(76, 212, 192, 0.14)";
+      ctx.fillStyle = "rgba(78, 240, 224, 0.11)";
       ctx.fill();
 
-      // Closing chord dashed line
-      ctx.setLineDash([7, 6]);
-      ctx.strokeStyle = "rgba(242, 201, 107, 0.55)";
-      ctx.lineWidth = 1.8;
+      // Dashed closing edge from player back to first pin
+      ctx.setLineDash([7, 7]);
+      ctx.strokeStyle = "rgba(78, 240, 224, 0.55)";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(ship.x, ship.y);
-      ctx.lineTo(anchor.x, anchor.y);
+      ctx.moveTo(player.x, player.y);
+      ctx.lineTo(pins[0].x, pins[0].y);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Active tether wire
+    // Active taut brass tether lines
     ctx.save();
-    ctx.strokeStyle = "#f2c96b";
+    ctx.strokeStyle = "#e8b959";
     ctx.lineWidth = 2.6;
-    ctx.shadowColor = "rgba(242, 201, 107, 0.55)";
+    ctx.shadowColor = "rgba(232, 185, 89, 0.55)";
     ctx.shadowBlur = 8;
     ctx.beginPath();
-    trail.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-    ctx.lineTo(ship.x, ship.y);
+    pins.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.lineTo(player.x, player.y);
     ctx.stroke();
     ctx.restore();
 
-    // Brass harpoon anchor pin
-    ctx.save();
-    ctx.translate(anchor.x, anchor.y);
-    const pulse = 1 + Math.sin(clock * 6) * 0.12;
-    ctx.scale(pulse, pulse);
-    ctx.fillStyle = "#f2c96b";
-    ctx.strokeStyle = "#472f0a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    // Anchor pins
+    pins.forEach((p, i) => {
+      const isStart = i === 0;
+      const canClose = isStart && pins.length >= 3;
+      const nearClose = canClose && dist(player.x, player.y, p.x, p.y) < 42;
 
-    // Live area readout near ship
-    const liveArea = Math.round(shoelaceArea(previewPts) / 100);
-    if (liveArea > 5) {
       ctx.save();
-      ctx.font = "bold 12px 'Trebuchet MS', sans-serif";
-      ctx.fillStyle = "#7ef2e2";
-      ctx.fillText(`A: ${liveArea} u²`, ship.x + 18, ship.y - 16);
+      if (canClose) {
+        ctx.strokeStyle = nearClose ? "#4ef0e0" : "rgba(78, 240, 224, 0.55)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 13 + Math.sin(time * 6) * 2.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = isStart ? "#4ef0e0" : "#e8b959";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isStart ? 7 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#04131d";
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.restore();
-    }
+    });
   }
 
-  function drawItems() {
-    for (const item of items) {
-      const bob = Math.sin(item.phase) * 2.5;
-      ctx.save();
-      ctx.translate(item.x, item.y + bob);
+  function drawEntities(previewPoly) {
+    for (const e of entities) {
+      const inside = previewPoly.length >= 3 && pointInPolygon(e.x, e.y, previewPoly);
 
-      if (item.type === "pearl") {
-        ctx.fillStyle = "#7ef2e2";
-        ctx.shadowColor = "#4cd4c0";
-        ctx.shadowBlur = 12;
-        ctx.beginPath();
-        ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#e8fffc";
-        ctx.beginPath();
-        ctx.arc(-3, -3, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (item.type === "relic") {
-        ctx.rotate(clock * 0.8 + item.phase);
-        ctx.fillStyle = "#f2c96b";
-        ctx.strokeStyle = "#6e4b12";
+      ctx.save();
+      ctx.translate(e.x, e.y);
+
+      if (inside) {
+        ctx.strokeStyle = e.kind === "mine" || e.kind === "razor" ? "#ff5b6e" : "#4ef0e0";
         ctx.lineWidth = 2;
-        ctx.shadowColor = "rgba(242, 201, 107, 0.7)";
+        ctx.beginPath();
+        ctx.arc(0, 0, e.radius + 7 + Math.sin(time * 10) * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (e.kind === "pearl") {
+        const g = ctx.createRadialGradient(-3, -3, 2, 0, 0, e.radius);
+        g.addColorStop(0, "#fff8d6");
+        g.addColorStop(0.55, "#f3cd74");
+        g.addColorStop(1, "#a67120");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, e.radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (e.kind === "jelly") {
+        const pulse = Math.sin(e.phase) * 2;
+        ctx.fillStyle = "rgba(78, 240, 224, 0.85)";
+        ctx.shadowColor = "rgba(78, 240, 224, 0.7)";
         ctx.shadowBlur = 12;
         ctx.beginPath();
-        ctx.moveTo(0, -13);
-        ctx.lineTo(11, 0);
-        ctx.lineTo(0, 13);
-        ctx.lineTo(-11, 0);
+        ctx.arc(0, -2, e.radius - 2 + pulse * 0.4, Math.PI, 0);
+        ctx.lineTo(e.radius - 2, 4);
+        ctx.lineTo(-(e.radius - 2), 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        ctx.strokeStyle = "rgba(78, 240, 224, 0.65)";
+        ctx.lineWidth = 1.6;
+        for (let t = -8; t <= 8; t += 8) {
+          ctx.beginPath();
+          ctx.moveTo(t, 4);
+          ctx.quadraticCurveTo(t + Math.sin(e.phase + t) * 4, 11, t, 17);
+          ctx.stroke();
+        }
+      } else if (e.kind === "mine") {
+        ctx.rotate(time * 0.7 + e.phase);
+        ctx.fillStyle = "#2b161e";
+        ctx.strokeStyle = "#ff5b6e";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, e.radius - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (e.radius - 2), Math.sin(a) * (e.radius - 2));
+          ctx.lineTo(Math.cos(a) * (e.radius + 5), Math.sin(a) * (e.radius + 5));
+          ctx.stroke();
+        }
+        ctx.fillStyle = Math.sin(time * 8 + e.phase) > 0 ? "#ff5b6e" : "#80202e";
+        ctx.beginPath();
+        ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (e.kind === "razor") {
+        const ang = Math.atan2(e.vy, e.vx);
+        ctx.rotate(ang);
+        ctx.fillStyle = "#ff7847";
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(e.radius + 6, 0);
+        ctx.lineTo(-e.radius, -9);
+        ctx.lineTo(-e.radius + 4, 0);
+        ctx.lineTo(-e.radius, 9);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-      } else if (item.type === "buoy") {
-        ctx.fillStyle = "#3dd67a";
-        ctx.strokeStyle = "#0e3b22";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, 11, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(-2.5, -6, 5, 12);
-        ctx.fillRect(-6, -2.5, 12, 5);
-      } else if (item.type === "mine") {
-        ctx.rotate(-clock * 0.4 + item.phase);
-        ctx.fillStyle = "#2b3033";
-        ctx.strokeStyle = "#e05a47";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, 11, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * 10, Math.sin(a) * 10);
-          ctx.lineTo(Math.cos(a) * 16, Math.sin(a) * 16);
-          ctx.stroke();
-        }
-        ctx.fillStyle = "#ff6b57";
-        ctx.beginPath();
-        ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
-        ctx.fill();
       }
 
       ctx.restore();
     }
   }
 
-  function drawPatrols() {
-    for (const p of patrols) {
-      const a = Math.atan2(p.vy, p.vx);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(a);
-      ctx.fillStyle = "#e05a47";
-      ctx.strokeStyle = "#f3e6c8";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(15, 0);
-      ctx.lineTo(-10, -8);
-      ctx.lineTo(-6, 0);
-      ctx.lineTo(-10, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  function drawShip() {
+  function drawPlayer() {
     ctx.save();
-    ctx.translate(ship.x, ship.y);
-    ctx.rotate(ship.angle);
-    if (invuln > 0 && Math.floor(clock * 14) % 2 === 0) {
+    ctx.translate(player.x, player.y);
+    ctx.rotate(player.angle);
+
+    if (invulnTimer > 0 && Math.floor(invulnTimer * 12) % 2 === 0) {
       ctx.globalAlpha = 0.45;
     }
 
-    // Wake glow
-    ctx.fillStyle = "rgba(126, 242, 226, 0.2)";
+    // Headlamp cone
+    const beam = ctx.createLinearGradient(0, 0, 110, 0);
+    beam.addColorStop(0, "rgba(243, 205, 116, 0.25)");
+    beam.addColorStop(1, "rgba(243, 205, 116, 0)");
+    ctx.fillStyle = beam;
     ctx.beginPath();
-    ctx.arc(-8, 0, 12, 0, Math.PI * 2);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(110, -34);
+    ctx.lineTo(110, 34);
+    ctx.closePath();
     ctx.fill();
 
-    // Skiff hull
-    ctx.fillStyle = "#f3e6c8";
-    ctx.strokeStyle = "#d4a44a";
-    ctx.lineWidth = 2.4;
+    // Vessel hull
+    ctx.fillStyle = "#e8b959";
+    ctx.strokeStyle = "#06212e";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(18, 0);
-    ctx.lineTo(-11, -11);
-    ctx.lineTo(-7, 0);
-    ctx.lineTo(-11, 11);
+    ctx.moveTo(19, 0);
+    ctx.lineTo(-10, -12);
+    ctx.lineTo(-15, -5);
+    ctx.lineTo(-15, 5);
+    ctx.lineTo(-10, 12);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Brass harpoon bow tip
-    ctx.fillStyle = "#e05a47";
+    // Viewport dome
+    ctx.fillStyle = "#4ef0e0";
     ctx.beginPath();
-    ctx.arc(10, 0, 3.2, 0, Math.PI * 2);
+    ctx.arc(3, 0, 5.5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
   }
 
-  function drawParticlesAndPopups() {
-    for (const pt of particles) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-      ctx.fillStyle = pt.color;
+  function drawParticlesAndFloats() {
+    for (const p of particles) {
+      const a = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = a;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, p.r * a + 0.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
 
-    for (const pop of popups) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
-      ctx.font = `bold ${pop.size}px 'Trebuchet MS', sans-serif`;
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#041218";
-      ctx.fillText(pop.text, pop.x + 1.5, pop.y + 1.5);
-      ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pop.x, pop.y);
-      ctx.restore();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const f of floats) {
+      const a = Math.max(0, f.life / f.maxLife);
+      ctx.globalAlpha = a;
+      ctx.font = `700 ${f.size}px ui-monospace, Menlo, Consolas, monospace`;
+      ctx.fillStyle = "#04131d";
+      ctx.fillText(f.text, f.x + 1, f.y + 1);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
     }
+    ctx.globalAlpha = 1;
   }
 
   function render() {
     ctx.save();
-    if (shake > 0.2) {
-      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    if (shakeTime > 0) {
+      const dx = (Math.random() - 0.5) * shakeMag * 2;
+      const dy = (Math.random() - 0.5) * shakeMag * 2;
+      ctx.translate(dx, dy);
     }
+
     drawBackground();
-    drawCapturedPolys();
-    drawPlanimeterLine();
-    drawItems();
-    drawPatrols();
-    drawShip();
-    drawParticlesAndPopups();
+    drawCaptureWaves();
+
+    const previewPoly = pins.length >= 2 ? [...pins, { x: player.x, y: player.y }] : [];
+    drawPlanimeterPolygon();
+    drawEntities(previewPoly);
+    if (mode === "playing" || mode === "menu") {
+      drawPlayer();
+    }
+    drawParticlesAndFloats();
+
     ctx.restore();
   }
 
-  let lastTime = performance.now();
-  function loop(now) {
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
     update(dt);
     render();
     requestAnimationFrame(loop);
   }
-
   requestAnimationFrame(loop);
 })();

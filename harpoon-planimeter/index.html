@@ -7,99 +7,121 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="game-shell">
-    <header class="hud-bar">
-      <div class="hud-group">
-        <div class="hud-pill">
-          <span class="label">SCORE</span>
-          <span id="score-val" class="value">0</span>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- HUD -->
+    <div id="hud" class="hud hidden">
+      <div class="hud-group hud-left">
+        <div class="hud-card">
+          <span class="hud-label">SCORE</span>
+          <span id="hud-score" class="hud-value">0</span>
         </div>
-        <div class="hud-pill">
-          <span class="label">BEST</span>
-          <span id="best-val" class="value">0</span>
+        <div class="hud-card">
+          <span class="hud-label">DEPTH</span>
+          <span id="hud-wave" class="hud-value">100m</span>
         </div>
-        <div class="hud-pill">
-          <span class="label">WAVE</span>
-          <span id="wave-val" class="value">1</span>
+        <div class="hud-card">
+          <span class="hud-label">QUOTA</span>
+          <span id="hud-quota" class="hud-value">0 / 6</span>
         </div>
       </div>
 
-      <div class="hud-title">HARPOON PLANIMETER</div>
-
-      <div class="hud-group">
-        <div class="hud-pill">
-          <span class="label">AREA</span>
-          <span id="area-val" class="value">0</span>
+      <div class="hud-group hud-center">
+        <div class="hud-card area-card">
+          <span class="hud-label">PLANIMETER AREA</span>
+          <span id="hud-area" class="hud-value accent">0.0 m²</span>
         </div>
-        <div class="hud-pill">
-          <span class="label">TIME</span>
-          <span id="time-val" class="value">60</span>
+        <div class="hud-card">
+          <span class="hud-label">COMBO</span>
+          <span id="hud-combo" class="hud-value gold">x1</span>
         </div>
-        <div class="hud-pill hull-pill">
-          <span class="label">HULL</span>
-          <span id="hull-val" class="hearts" aria-label="Hull integrity">♥♥♥</span>
-        </div>
-        <button id="mute-btn" class="icon-btn" title="Toggle Audio" aria-label="Toggle Audio">♪</button>
       </div>
-    </header>
 
-    <main class="canvas-wrap">
-      <canvas id="game-canvas" width="1100" height="680"></canvas>
-
-      <div id="start-overlay" class="overlay visible">
-        <div class="panel">
-          <div class="compass-emblem">✦</div>
-          <h1>Harpoon Planimeter</h1>
-          <p class="subtitle">Chart the deep. Anchor your harpoon. Close the loop to measure &amp; claim everything inside.</p>
-
-          <div class="controls-grid">
-            <div class="control-item"><kbd>WASD</kbd> / <kbd>Arrows</kbd> <span>Steer skiff</span></div>
-            <div class="control-item"><kbd>Space</kbd> / <kbd>Click</kbd> <span>Plant harpoon / Snap-close loop</span></div>
-            <div class="control-item"><kbd>R</kbd> <span>Cancel current line</span></div>
+      <div class="hud-group hud-right">
+        <div class="hud-card hull-card">
+          <span class="hud-label">HULL</span>
+          <div id="hud-hull" class="hull-pips">
+            <span class="pip"></span>
+            <span class="pip"></span>
+            <span class="pip"></span>
           </div>
-
-          <div class="legend-row">
-            <span class="legend-chip pearl">● Pearl +150</span>
-            <span class="legend-chip relic">◆ Brass Relic +350</span>
-            <span class="legend-chip buoy">✚ Time Buoy +8s</span>
-            <span class="legend-chip mine">✹ Sea Mine -1 Hull</span>
-          </div>
-
-          <button id="start-btn" class="primary-btn">LAUNCH SURVEY</button>
         </div>
-      </div>
-
-      <div id="gameover-overlay" class="overlay">
-        <div class="panel">
-          <div class="compass-emblem">⚓</div>
-          <h2>Survey Complete</h2>
-          <div class="stats-grid">
-            <div class="stat-box">
-              <span class="label">FINAL SCORE</span>
-              <span id="final-score" class="stat-num">0</span>
-            </div>
-            <div class="stat-box">
-              <span class="label">TOTAL AREA</span>
-              <span id="final-area" class="stat-num">0</span>
-            </div>
-            <div class="stat-box">
-              <span class="label">LOOPS CLOSED</span>
-              <span id="final-loops" class="stat-num">0</span>
-            </div>
-            <div class="stat-box">
-              <span class="label">BEST SCORE</span>
-              <span id="final-best" class="stat-num">0</span>
-            </div>
+        <div class="hud-card rope-card">
+          <span class="hud-label">TETHER</span>
+          <div class="rope-bar-track">
+            <div id="hud-rope-bar" class="rope-bar-fill"></div>
           </div>
-          <button id="restart-btn" class="primary-btn">CHART AGAIN</button>
         </div>
+        <button id="mute-btn" class="icon-btn" title="Toggle Sound (M)" aria-label="Toggle Sound">🔊</button>
       </div>
-    </main>
+    </div>
 
-    <footer class="status-bar">
-      <span id="hint-text">Press SPACE or click anywhere on the sea to plant your harpoon anchor.</span>
-      <span class="credit">Shoelace Formula Engine • Nautical Arcade</span>
-    </footer>
+    <!-- Start Overlay -->
+    <div id="start-overlay" class="overlay">
+      <div class="panel">
+        <div class="badge">NAUTICAL ARCADE SURVEY</div>
+        <h1>HARPOON PLANIMETER</h1>
+        <p class="subtitle">
+          Drop harpoon pins around drifting specimens, close the polygon, and measure the enclosed area to capture everything inside.
+        </p>
+
+        <div class="controls-grid">
+          <div class="control-item">
+            <kbd>WASD</kbd> / <kbd>ARROWS</kbd>
+            <span>Pilot vessel</span>
+          </div>
+          <div class="control-item">
+            <kbd>CLICK</kbd> / <kbd>SPACE</kbd>
+            <span>Drop harpoon pin</span>
+          </div>
+          <div class="control-item">
+            <kbd>R-CLICK</kbd> / <kbd>E</kbd>
+            <span>Close &amp; measure loop</span>
+          </div>
+          <div class="control-item">
+            <kbd>Q</kbd>
+            <span>Cut active tether</span>
+          </div>
+        </div>
+
+        <button id="start-btn" class="primary-btn">DIVE &amp; SURVEY</button>
+        <p class="tip">Don’t let mines snap your active tether before you close the loop!</p>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-overlay" class="overlay hidden">
+      <div class="panel">
+        <div class="badge danger">HULL BREACHED</div>
+        <h2>SURVEY ENDED</h2>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">FINAL SCORE</span>
+            <span id="final-score" class="stat-value">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST SCORE</span>
+            <span id="best-score" class="stat-value gold">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">DEPTH REACHED</span>
+            <span id="final-depth" class="stat-value">100m</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">MAX LOOP AREA</span>
+            <span id="final-max-area" class="stat-value accent">0.0 m²</span>
+          </div>
+        </div>
+        <button id="restart-btn" class="primary-btn">RETRY DIVE</button>
+      </div>
+    </div>
+
+    <!-- Wave Clear Toast -->
+    <div id="wave-toast" class="wave-toast hidden">
+      <span id="wave-toast-title">DEPTH 200m</span>
+      <span id="wave-toast-sub">QUOTA MET · NEW HAZARDS DETECTED</span>
+    </div>
   </div>
 
   <script src="script.js"></script>
