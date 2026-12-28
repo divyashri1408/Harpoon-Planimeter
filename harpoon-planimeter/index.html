@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harpoon Planimeter</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <header class="hud-bar">
+      <div class="hud-group">
+        <div class="hud-pill">
+          <span class="label">SCORE</span>
+          <span id="score-val" class="value">0</span>
+        </div>
+        <div class="hud-pill">
+          <span class="label">BEST</span>
+          <span id="best-val" class="value">0</span>
+        </div>
+        <div class="hud-pill">
+          <span class="label">WAVE</span>
+          <span id="wave-val" class="value">1</span>
+        </div>
+      </div>
+
+      <div class="hud-title">HARPOON PLANIMETER</div>
+
+      <div class="hud-group">
+        <div class="hud-pill">
+          <span class="label">AREA</span>
+          <span id="area-val" class="value">0</span>
+        </div>
+        <div class="hud-pill">
+          <span class="label">TIME</span>
+          <span id="time-val" class="value">60</span>
+        </div>
+        <div class="hud-pill hull-pill">
+          <span class="label">HULL</span>
+          <span id="hull-val" class="hearts" aria-label="Hull integrity">♥♥♥</span>
+        </div>
+        <button id="mute-btn" class="icon-btn" title="Toggle Audio" aria-label="Toggle Audio">♪</button>
+      </div>
+    </header>
+
+    <main class="canvas-wrap">
+      <canvas id="game-canvas" width="1100" height="680"></canvas>
+
+      <div id="start-overlay" class="overlay visible">
+        <div class="panel">
+          <div class="compass-emblem">✦</div>
+          <h1>Harpoon Planimeter</h1>
+          <p class="subtitle">Chart the deep. Anchor your harpoon. Close the loop to measure &amp; claim everything inside.</p>
+
+          <div class="controls-grid">
+            <div class="control-item"><kbd>WASD</kbd> / <kbd>Arrows</kbd> <span>Steer skiff</span></div>
+            <div class="control-item"><kbd>Space</kbd> / <kbd>Click</kbd> <span>Plant harpoon / Snap-close loop</span></div>
+            <div class="control-item"><kbd>R</kbd> <span>Cancel current line</span></div>
+          </div>
+
+          <div class="legend-row">
+            <span class="legend-chip pearl">● Pearl +150</span>
+            <span class="legend-chip relic">◆ Brass Relic +350</span>
+            <span class="legend-chip buoy">✚ Time Buoy +8s</span>
+            <span class="legend-chip mine">✹ Sea Mine -1 Hull</span>
+          </div>
+
+          <button id="start-btn" class="primary-btn">LAUNCH SURVEY</button>
+        </div>
+      </div>
+
+      <div id="gameover-overlay" class="overlay">
+        <div class="panel">
+          <div class="compass-emblem">⚓</div>
+          <h2>Survey Complete</h2>
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="label">FINAL SCORE</span>
+              <span id="final-score" class="stat-num">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="label">TOTAL AREA</span>
+              <span id="final-area" class="stat-num">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="label">LOOPS CLOSED</span>
+              <span id="final-loops" class="stat-num">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="label">BEST SCORE</span>
+              <span id="final-best" class="stat-num">0</span>
+            </div>
+          </div>
+          <button id="restart-btn" class="primary-btn">CHART AGAIN</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="status-bar">
+      <span id="hint-text">Press SPACE or click anywhere on the sea to plant your harpoon anchor.</span>
+      <span class="credit">Shoelace Formula Engine • Nautical Arcade</span>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
