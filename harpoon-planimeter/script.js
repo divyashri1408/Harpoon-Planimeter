@@ -185,6 +185,9 @@
     vx: 0,
     vy: 0,
     angle: -Math.PI / 2,
+    facing: 1,
+    stride: 0,
+    onDock: false,
     radius: 16,
   };
 
@@ -695,6 +698,7 @@
       player.vx += ax * accel * dt;
       player.vy += ay * accel * dt;
       player.angle = Math.atan2(player.vy, player.vx);
+      if (Math.abs(ax) > 0.08) player.facing = ax > 0 ? 1 : -1;
     }
 
     const damping = Math.pow(0.06, dt);
@@ -710,6 +714,33 @@
 
     player.x += player.vx * dt;
     player.y += player.vy * dt;
+    player.stride += speed * dt * 0.08;
+
+    // Check if the character is walking over any floating dock/island top
+    player.onDock = false;
+    for (const isl of floatingIslands) {
+      const ix = isl.rx * width;
+      const iy = isl.ry * height + Math.sin(time * 0.7 + isl.phase) * (8 * isl.bob + 4);
+      const halfW = isl.w * 0.55;
+      if (Math.abs(player.x - ix) <= halfW && Math.abs(player.y - (iy - 8)) <= 22) {
+        player.onDock = true;
+        break;
+      }
+    }
+
+    // Subtle trail puffs: dust on docks, air wisps in open sky
+    if (speed > 75 && Math.random() < 0.25) {
+      particles.push({
+        x: player.x - Math.cos(player.angle) * 10 + (Math.random() - 0.5) * 6,
+        y: player.y + 12,
+        vx: -player.vx * 0.12 + (Math.random() - 0.5) * 14,
+        vy: player.onDock ? -12 - Math.random() * 14 : -4 + (Math.random() - 0.5) * 10,
+        r: player.onDock ? 2.5 + Math.random() * 2 : 1.8 + Math.random() * 1.8,
+        life: 0.28,
+        maxLife: 0.28,
+        color: player.onDock ? "#f2e1c4" : "rgba(255,255,255,0.85)",
+      });
+    }
 
     // Soft screen bounds
     const pad = 26;
@@ -1274,45 +1305,118 @@
   }
 
   function drawPlayer() {
+    const speed = Math.hypot(player.vx, player.vy);
+    const moving = speed > 18;
+    const bob = moving ? Math.sin(player.stride * 2.2) * 2.6 : Math.sin(time * 3.2) * 1.5;
+    const legSwing = moving ? Math.sin(player.stride * 2.2) * 6 : 0;
+
     ctx.save();
     ctx.translate(player.x, player.y);
-    ctx.rotate(player.angle);
 
     if (invulnTimer > 0 && Math.floor(invulnTimer * 12) % 2 === 0) {
       ctx.globalAlpha = 0.45;
     }
 
-    // Headlamp cone
-    const beam = ctx.createLinearGradient(0, 0, 110, 0);
-    beam.addColorStop(0, "rgba(243, 205, 116, 0.25)");
-    beam.addColorStop(1, "rgba(243, 205, 116, 0)");
-    ctx.fillStyle = beam;
+    // Soft shadow under character (tighter when standing on a cloud dock)
+    ctx.fillStyle = player.onDock ? "rgba(20, 32, 42, 0.34)" : "rgba(20, 32, 42, 0.18)";
     ctx.beginPath();
-    ctx.moveTo(8, 0);
-    ctx.lineTo(110, -34);
-    ctx.lineTo(110, 34);
-    ctx.closePath();
+    ctx.ellipse(0, 17, player.onDock ? 12 : 9, 4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Vessel hull
-    ctx.fillStyle = "#e8b959";
-    ctx.strokeStyle = "#06212e";
-    ctx.lineWidth = 2;
+    // Flowing crimson-gold scarf trailing behind movement
+    const scarfDir = -player.facing;
+    ctx.strokeStyle = "#e85d56";
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(19, 0);
-    ctx.lineTo(-10, -12);
-    ctx.lineTo(-15, -5);
-    ctx.lineTo(-15, 5);
-    ctx.lineTo(-10, 12);
-    ctx.closePath();
+    ctx.moveTo(0, -4 + bob);
+    ctx.quadraticCurveTo(
+      scarfDir * (12 + Math.min(8, speed * 0.025)),
+      -2 + Math.sin(time * 10) * 3 + bob,
+      scarfDir * (21 + Math.min(10, speed * 0.03)),
+      3 + Math.cos(time * 9) * 3 + bob
+    );
+    ctx.stroke();
+
+    // Back-mounted brass glider/propeller pack when moving in open sky
+    ctx.save();
+    ctx.translate(scarfDir * 9, -2 + bob);
+    ctx.fillStyle = "#c9973e";
+    ctx.strokeStyle = "#2b1e14";
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(-4, -7, 8, 13);
+    ctx.strokeRect(-4, -7, 8, 13);
+    if (!player.onDock) {
+      ctx.fillStyle = "rgba(92, 242, 226, 0.7)";
+      ctx.beginPath();
+      ctx.ellipse(scarfDir * 4, 7, 3, 2 + Math.sin(time * 28) * 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Legs / boots
+    ctx.strokeStyle = "#24303c";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-4, 6 + bob);
+    ctx.lineTo(-4 + legSwing, 14 + bob * 0.3);
+    ctx.moveTo(4, 6 + bob);
+    ctx.lineTo(4 - legSwing, 14 + bob * 0.3);
+    ctx.stroke();
+
+    // Deep-navy sky-surveyor coat torso
+    ctx.fillStyle = "#1f4160";
+    ctx.strokeStyle = "#f4c468";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-8, -6 + bob, 16, 15, 5);
     ctx.fill();
     ctx.stroke();
 
-    // Viewport dome
-    ctx.fillStyle = "#4ef0e0";
+    // Brass belt buckle
+    ctx.fillStyle = "#f4c468";
+    ctx.fillRect(-3, 4 + bob, 6, 3);
+
+    // Head
+    ctx.fillStyle = "#f7d5b5";
+    ctx.strokeStyle = "#2b1e14";
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(3, 0, 5.5, 0, Math.PI * 2);
+    ctx.arc(0, -12 + bob, 8.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
+    // Aviator cap & brass goggles
+    ctx.fillStyle = "#5c3824";
+    ctx.beginPath();
+    ctx.arc(0, -14 + bob, 9, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = "#f4c468";
+    ctx.fillRect(-7, -15 + bob, 14, 3);
+    // Glowing cyan goggle lenses
+    ctx.fillStyle = "#5cf2e2";
+    ctx.beginPath();
+    ctx.arc(player.facing * 2.5 - 2, -13 + bob, 2.3, 0, Math.PI * 2);
+    ctx.arc(player.facing * 2.5 + 3, -13 + bob, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Aimed brass Harpoon Planimeter launcher
+    ctx.save();
+    ctx.translate(0, 1 + bob);
+    ctx.rotate(player.angle);
+    ctx.fillStyle = "#6e4226";
+    ctx.fillRect(-2, -2.5, 13, 5);
+    ctx.fillStyle = "#f4c468";
+    ctx.fillRect(10, -2, 8, 4);
+    // Harpoon tip
+    ctx.fillStyle = "#5cf2e2";
+    ctx.beginPath();
+    ctx.moveTo(23, 0);
+    ctx.lineTo(17, -4);
+    ctx.lineTo(17, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     ctx.restore();
   }
